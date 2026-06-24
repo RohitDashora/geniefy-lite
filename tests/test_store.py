@@ -195,7 +195,7 @@ def test_load_parses_jsonb_returned_as_text():
 def test_uuid_or_none_writes_uuid_or_null():
     # D38: sessions.template_id is a uuid FK; a real uuid passes through (canonicalized), a
     # template *name* or junk → NULL (U48 audit MED — D38 had no direct test).
-    u = "595f9dad-0f09-4f60-80bf-9897a8793415"
+    u = "00000000-0000-4000-8000-000000000000"
     assert _uuid_or_none(u) == u
     assert _uuid_or_none("default") is None       # a name, not a uuid → NULL
     assert _uuid_or_none(None) is None and _uuid_or_none("") is None
@@ -419,7 +419,7 @@ def test_list_library_hides_sunset_by_default():
 # ─────────────────────────────────────────────────────────────────────────────
 def test_save_writes_schema_run_id_on_insert_only():
     conn = FakeConn()
-    run = "595f9dad-0f09-4f60-80bf-9897a8793415"
+    run = "00000000-0000-4000-8000-000000000000"
     SessionStore(conn).save(_state(session_id="sid1"), created_by="u@x.com", schema_run_id=run)
     sql, params = conn.find("INSERT INTO geniefy.sessions")[0]
     assert params[-1] == run                       # schema_run_id is the last INSERT param
