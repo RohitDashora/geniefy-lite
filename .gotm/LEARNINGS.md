@@ -10,7 +10,7 @@
 
 > Format: `L#  [tags]  claim → fix-gist.  (kind · confidence · source)`. This is what a future project reads first; it expands a record only when its tags are relevant.
 
-- `L1  [lakebase·postgres·databricks-apps·deploy]` Autoscaling Postgres scales to zero + OAuth creds expire (~1h), so a cached/pooled connection goes stale → `InterfaceError` → open a fresh connection per call. *(gotcha · candidate · D49)*
+- `L1  [lakebase·postgres·databricks-apps·deploy]` Autoscaling Postgres scales to zero + OAuth creds expire (~1h), so a connection with a static token goes stale → `InterfaceError` → mint the credential per new connection (pool + password callback, the standard) or per-call connect + a process-cached token (TTL+buffer). *(gotcha · candidate · D49/D60/U161)*
 - `L2  [databricks-asset-bundle·databricks-apps·deploy]` `bundle deploy` reconciles `resources` and wipes UI-added bindings + their SP grants → use code-only redeploy; isolate jobs in their own bundle. *(gotcha · candidate · D54/D35)*
 - `L3  [databricks-apps·app.yaml·lakebase·deploy]` DAB can't `${var}`-substitute into `app.yaml` env (hosts are hardcoded literals) and serverless endpoint hosts churn → bind via resource binding or pin a stable branch. *(gotcha · candidate · D57)*
 - `L4  [databricks-apps·oauth·obo·deploy]` Apps OBO needs a one-time UI scope add (User authorization → +Add `sql`), not an `app.yaml` key → document it as an operator step + degrade loudly when the token is absent. *(prerequisite · candidate · D48)*
@@ -36,13 +36,15 @@ Schema: `id` · `claim` (the merge key) · `kind` (`gotcha` | `prerequisite` | `
   claim: "Autoscaling/serverless Postgres (e.g. Databricks Lakebase) scales to zero when idle and its OAuth DB credential expires (~1h), so any cached or pooled DB connection goes stale and later requests fail with InterfaceError 'connection already closed'."
   kind: gotcha
   tags: [lakebase, postgres, databricks-apps, deploy]
-  fix: "For interactive, low-QPS apps open a FRESH connection per operation and close it — inject a `connect` factory and wrap each op in a `_connection()` context manager. Don't cache/pool; revisit pooling only if throughput demands it. This eliminates the entire stale-connection failure class."
+  fix: "Don't reuse a long-lived connection whose password is a static OAuth token. The Databricks-standard fix (best) is a PERSISTENT pool whose credential is minted PER NEW PHYSICAL CONNECTION — a `psycopg.ConnectionPool(connection_class=OAuthConnection)` / `pg.Pool` with a password callback — giving connection reuse AND always-fresh creds (cache the token with a ~2-min refresh buffer + single-flight). A lighter, still-correct variant for interactive/low-QPS apps: open a FRESH connection per operation (inject a `connect` factory + `_connection()` context manager) but PROCESS-CACHE the OAuth credential with a TTL+buffer so you don't mint a token every call. Either way: never cache the connection with a static token."
   scope: Databricks Apps (or any service) backed by Autoscaling/serverless Postgres with short-lived OAuth credentials
   evidence:
-    - {project: geniefy-v3, ref: D49, note: "Decided fresh-conn-per-call after a cached conn died; per-call OAuth+connect overhead acceptable for low QPS."}
+    - {project: geniefy-v3, ref: D49, note: "First fix: fresh-conn-per-call after a cached conn died; per-call OAuth+connect overhead accepted for low QPS."}
     - {project: geniefy-v3, ref: LEDGER U89->U93, note: "Live: a cached conn went stale -> /api/library -> /api/sessions -> /api/run all 500 with psycopg2.InterfaceError."}
+    - {project: geniefy-v3, ref: U161, note: "Alignment review found the Databricks standard (flask-postgres-app OAuthConnection / AppKit password callback) keeps a pool + mints the credential per new connection — reuse AND fresh creds."}
+    - {project: geniefy-v3, ref: D60/U165, note: "Refined D49 with the lighter variant: kept per-call connect, added a process-wide token cache (TTL + 2-min buffer + single-flight + force-refresh-on-OperationalError-retry)."}
   confidence: candidate
-  strength: "1 decision, surfaced live; eliminated a whole failure class"
+  strength: "1 decision, surfaced live; refined twice (token-cache D60; pool pattern documented as the target in LLD-amend-008)"
 
 - id: geniefy-v3/L2
   claim: "A Databricks Asset Bundle `bundle deploy` reconciles the app's `resources` to the YAML — wiping resource bindings added later via the workspace UI, and with them the service-principal role/grants those bindings provisioned."

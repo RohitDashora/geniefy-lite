@@ -22,6 +22,8 @@ The MCP session factory (D34) is a separate follow-on; the built-in context prov
 """
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any, Callable, Mapping, Sequence
 
 # Injected low-level callables:
@@ -102,14 +104,38 @@ def workspace_bearer(w: Any) -> str:
     return auth[7:] if auth.startswith("Bearer ") else auth
 
 
-def lakebase_db_token(w: Any, *, endpoint: str | None = None) -> str:
-    """A Lakebase Postgres password (U123). On the **App** the SP's workspace OAuth token is accepted
-    directly (the resource binding), so ``config.oauth_token()`` works. On a **Job cluster** that
-    call fails, so mint a Lakebase-specific DB credential via the postgres credentials API for the
-    given ``endpoint`` path (``projects/<p>/branches/<b>/endpoints/<e>``) — the pattern from the
-    cross-workspace reference; the SDK auth (= the run_as SP) authorizes the call."""
+def _to_epoch(v: Any) -> float | None:
+    """Best-effort convert a credential expiry (``datetime`` / epoch number / ISO-8601 string) to
+    epoch seconds; return None when absent or unparseable (the token cache then falls back to its
+    conservative default TTL). Tolerant by design — the SDK's expiry shape varies across versions."""
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    ts = getattr(v, "timestamp", None)              # datetime-like
+    if callable(ts):
+        try:
+            return float(ts())
+        except Exception:
+            return None
+    try:                                            # ISO-8601 string (e.g. the API's expire_time)
+        from datetime import datetime
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+
+def lakebase_db_credential(w: Any, *, endpoint: str | None = None) -> tuple[str, float | None]:
+    """Mint a Lakebase Postgres credential, returning ``(token, expires_at_epoch | None)`` (U123/D60).
+    On the **App** the SP's workspace OAuth token is accepted directly (the resource binding), so
+    ``config.oauth_token()`` works and may carry an ``expiry``; on a **Job cluster** that call fails,
+    so mint a Lakebase-specific DB credential via the postgres credentials API for the given
+    ``endpoint`` path (``projects/<p>/branches/<b>/endpoints/<e>``), whose response may carry an
+    ``expire_time``. The expiry (when present) lets the token cache refresh just before it lapses;
+    None ⇒ the cache uses its default TTL."""
     try:
-        return w.config.oauth_token().access_token
+        tok = w.config.oauth_token()
+        return tok.access_token, _to_epoch(getattr(tok, "expiry", None))
     except Exception:
         pass
     if not endpoint:
@@ -121,7 +147,65 @@ def lakebase_db_token(w: Any, *, endpoint: str | None = None) -> str:
     token = resp.get("token") if isinstance(resp, dict) else None
     if not token:
         raise RuntimeError(f"postgres credentials API returned no token: {resp!r}")
-    return token
+    return token, _to_epoch(resp.get("expire_time") if isinstance(resp, dict) else None)
+
+
+def lakebase_db_token(w: Any, *, endpoint: str | None = None) -> str:
+    """A Lakebase Postgres password (U123) — the token only. See ``lakebase_db_credential`` for the
+    expiry-carrying variant the token cache (D60) uses, and ``cached_lakebase_db_token`` for the
+    process-cached accessor the App connection path calls."""
+    return lakebase_db_credential(w, endpoint=endpoint)[0]
+
+
+class LakebaseTokenCache:
+    """Process-wide cache of the Lakebase OAuth DB credential (Option B / Q6 / D60).
+
+    D49 keeps the *connection* per-call (never cached); this caches only the short-lived *credential*
+    so we don't mint one on every connect (the App scales to zero + the token expires ~1h). Returns
+    the cached token while it is still valid with a safety buffer (``now < expires_at - buffer``);
+    otherwise mints a fresh one **under a lock** (single-flight: a burst of concurrent connects
+    triggers exactly one mint). ``force`` re-mints unconditionally — used after a connect is rejected,
+    since a credential can be revoked before its stated expiry. One Lakebase per process ⇒ one entry."""
+
+    def __init__(self, *, buffer_s: float = 120.0, default_ttl_s: float = 2700.0,
+                 now: Callable[[], float] | None = None) -> None:
+        self._buffer = buffer_s              # refresh this many seconds before the stated expiry (AppKit: 2 min)
+        self._default_ttl = default_ttl_s    # assumed lifetime when the mint reports no expiry (Lakebase ~1h → 45 min)
+        self._now = now or time.time
+        self._lock = threading.Lock()
+        self._entry: tuple[str, float] | None = None   # (token, expires_at_epoch)
+
+    def _fresh(self) -> str | None:
+        e = self._entry
+        if e is not None and self._now() < e[1] - self._buffer:
+            return e[0]
+        return None
+
+    def token(self, mint: Callable[[], tuple[str, float | None]], *, force: bool = False) -> str:
+        """Return a still-valid cached token, else mint one. ``mint`` -> ``(token, expires_at | None)``."""
+        if not force:
+            hit = self._fresh()
+            if hit is not None:
+                return hit
+        with self._lock:
+            if not force:                    # re-check: another thread may have refreshed while we waited
+                hit = self._fresh()
+                if hit is not None:
+                    return hit
+            token, expires_at = mint()
+            if expires_at is None:
+                expires_at = self._now() + self._default_ttl
+            self._entry = (token, expires_at)
+            return token
+
+
+_LAKEBASE_TOKENS = LakebaseTokenCache()
+
+
+def cached_lakebase_db_token(w: Any, *, endpoint: str | None = None, force: bool = False) -> str:
+    """Process-cached Lakebase token (Option B / Q6 / D60): mint via ``lakebase_db_credential`` only
+    when the cache is cold/expiring (or ``force``); reuse otherwise. The connection stays per-call (D49)."""
+    return _LAKEBASE_TOKENS.token(lambda: lakebase_db_credential(w, endpoint=endpoint), force=force)
 
 
 def databricks_chat_query(*, profile: str | None = None) -> ChatQuery:

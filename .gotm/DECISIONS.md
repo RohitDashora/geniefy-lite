@@ -708,3 +708,13 @@ a clean migrated schema) — acceptable, it was throwaway test data and "sustain
 
 <!-- Append new decisions below this line. -->
 
+## D60 — Lakebase OAuth credential caching (Option B): keep per-call connect, cache the token (human-ratified, Q6)
+
+**Date:** 2026-06-24 · **Scope:** project / infra (refines D49; closes U161 alignment gap #2 / LLD-amend-008) · **Status:** locked · **Grounded in:** Q6 (human "go with b")
+
+**Context.** The U161 alignment review (gap #2) found our per-call Lakebase connect (D49) is correct but off the Databricks standard, which keeps a connection pool whose credential is minted per new physical connection. LLD-amend-008 (U163) offered **Option A** (pool + per-connection mint; reverses D49; psycopg3 + live-verify) vs **Option B** (keep per-call connect; cache the OAuth credential). The human chose **B**.
+
+**Decision.** Keep D49's **per-call connection** (never cached), but **cache the short-lived Lakebase OAuth credential process-wide** with a TTL + ~2-min refresh buffer and single-flight refresh, so a fresh token is minted only when the cache is cold/expiring rather than on every connect. A credential revoked before its stated expiry is handled by a **force-refresh + one connect retry**. This **refines D49** (the connection rule is unchanged — only the credential is cached) and needs no D49 reversal. Implemented in `providers.py` (`LakebaseTokenCache`, `lakebase_db_credential`, `cached_lakebase_db_token`) + `api.py::_lakebase_connection`. **Option A** remains the documented future target (LLD-amend-008) if throughput ever demands connection reuse.
+
+**Consequences.** Removes the per-call token-mint round-trip (a real cost) while preserving fresh connections + the staleness fix (D49). Implementing: **U165**. Hermetic tests cover the cache (reuse / refresh-past-buffer / force / default-TTL) + the expiry-carrying credential; the live path (idle past Lakebase scale-to-zero + token expiry) is verified at the next deploy (D27). LEARNINGS L1 to be updated to record the token-cache variant.
+

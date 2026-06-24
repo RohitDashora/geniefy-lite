@@ -735,13 +735,15 @@ def _lakebase_connection(config: Any):
     resource binding, the platform injects ``PGHOST``/``PGPORT``/``PGDATABASE``/``PGUSER``/
     ``PGSSLMODE`` (PGUSER = the app SP's client-id role) — prefer those, the documented
     Apps↔Lakebase contract; fall back to the ``GENIEFY_*`` config + the SDK identity for
-    non-App contexts. Password = a short-lived OAuth DB credential (the U47 flow); refresh/
-    pool is deferred hardening (D11, ~1h expiry)."""
+    non-App contexts. Password = a short-lived OAuth DB credential (the U47 flow), now
+    **process-cached with a TTL + ~2-min buffer** (Option B / Q6 / D60) so we don't mint one
+    per call; the connection itself stays **per-call** (D49). A credential revoked before its
+    stated expiry is handled by a force-refresh + one connect retry."""
     import os
     import psycopg2  # lazy
     from databricks.sdk import WorkspaceClient
 
-    from geniefy_app.providers import lakebase_db_token  # cross-runtime token (U123)
+    from geniefy_app.providers import cached_lakebase_db_token  # process-cached cross-runtime token (U123/D60)
 
     w = WorkspaceClient()
     host = os.environ.get("PGHOST") or config.pg_host
@@ -752,9 +754,19 @@ def _lakebase_connection(config: Any):
     # App runtime: the SP OAuth token (via the binding) works. Job cluster: no oauth_token() → mint a
     # Lakebase credential via the postgres credentials API for the endpoint path (U123/U113 finding).
     endpoint = os.environ.get("GENIEFY_LAKEBASE_ENDPOINT") or getattr(config, "lakebase_endpoint", None)
-    token = lakebase_db_token(w, endpoint=endpoint)
-    return psycopg2.connect(host=host, port=port, dbname=database, user=user,
-                            password=token, sslmode=sslmode)
+
+    def _connect(force: bool):
+        token = cached_lakebase_db_token(w, endpoint=endpoint, force=force)
+        return psycopg2.connect(host=host, port=port, dbname=database, user=user,
+                                password=token, sslmode=sslmode)
+
+    # The connection is per-call (D49); only the TOKEN is process-cached (Option B/D60). A cached
+    # token can be revoked before its stated expiry → on a connection/auth error, force one fresh
+    # mint and retry once before giving up.
+    try:
+        return _connect(force=False)
+    except psycopg2.OperationalError:
+        return _connect(force=True)
 
 
 def _make_run_schema_job(config: Any):

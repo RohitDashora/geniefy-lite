@@ -291,8 +291,9 @@ def test_sql_execute_polls_running_on_the_sp_runner(monkeypatch):
 # Cross-runtime auth helpers (U123) — App (oauth_token) vs Job cluster (authenticate / mint)
 # ─────────────────────────────────────────────────────────────────────────────
 class _Tok:
-    def __init__(self, t):
+    def __init__(self, t, expiry=None):
         self.access_token = t
+        self.expiry = expiry          # D60: oauth_token() may carry an expiry; lakebase_db_credential reads it
 
 
 class _FakeConfig:
@@ -387,3 +388,97 @@ def test_lakebase_db_token_raises_when_api_returns_no_token():
     w = _FakeW(_FakeConfig(oauth=None), api_client=api)
     with pytest.raises(RuntimeError, match="no token"):
         lakebase_db_token(w, endpoint="projects/geniefy/branches/production/endpoints/primary")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Lakebase credential (token + expiry) and the process-wide token cache (D60 / Q6 / Option B)
+# ─────────────────────────────────────────────────────────────────────────────
+def test_lakebase_db_credential_returns_oauth_token_and_expiry_on_app():
+    # D60: the App path returns the SP OAuth token + its expiry (epoch) so the cache can refresh
+    # just before the credential lapses.
+    from datetime import datetime, timezone
+    from geniefy_app.providers import lakebase_db_credential
+    exp = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    w = _FakeW(_FakeConfig(oauth=_Tok("app-db-tok", expiry=exp)))
+    tok, when = lakebase_db_credential(w, endpoint="projects/x/branches/dev/endpoints/primary")
+    assert tok == "app-db-tok"
+    assert when == exp.timestamp()
+
+
+def test_lakebase_db_credential_returns_minted_token_and_expire_time_on_cluster():
+    # D60: the Job/cluster path returns the minted token + the API's expire_time (epoch).
+    from geniefy_app.providers import lakebase_db_credential
+    api = _FakeApiClient({"token": "minted-tok", "expire_time": 1999999999})
+    w = _FakeW(_FakeConfig(oauth=None), api_client=api)
+    tok, when = lakebase_db_credential(w, endpoint="projects/geniefy/branches/dev/endpoints/primary")
+    assert tok == "minted-tok"
+    assert when == 1999999999.0
+
+
+def test_lakebase_db_credential_expiry_none_when_absent():
+    # No expiry on the App token → None (the cache then uses its default TTL). lakebase_db_token
+    # (the token-only wrapper) still returns just the token — back-compat with the existing callers.
+    from geniefy_app.providers import lakebase_db_credential, lakebase_db_token
+    w = _FakeW(_FakeConfig(oauth=_Tok("tok-no-exp")))      # _Tok.expiry defaults None
+    tok, when = lakebase_db_credential(w, endpoint=None)
+    assert tok == "tok-no-exp" and when is None
+    assert lakebase_db_token(_FakeW(_FakeConfig(oauth=_Tok("tok-no-exp")))) == "tok-no-exp"
+
+
+def _counting_mint(prefix="tok", expires_at=None):
+    """Return (mint, state): mint() -> ('<prefix><n>', expires_at), counting invocations in state['n']."""
+    state = {"n": 0}
+
+    def mint():
+        state["n"] += 1
+        return f"{prefix}{state['n']}", expires_at
+
+    return mint, state
+
+
+def test_token_cache_reuses_within_validity():
+    # D60: a token still valid (now < expires_at - buffer) is reused — no new mint per call.
+    from geniefy_app.providers import LakebaseTokenCache
+    clock = {"t": 1000.0}
+    cache = LakebaseTokenCache(buffer_s=120.0, now=lambda: clock["t"])
+    mint, calls = _counting_mint(expires_at=1000.0 + 3600)   # valid for 1h
+    assert cache.token(mint) == "tok1"
+    clock["t"] = 1000.0 + 1800                               # 30 min later — well within validity
+    assert cache.token(mint) == "tok1"                       # reused
+    assert calls["n"] == 1                                   # minted exactly once
+
+
+def test_token_cache_refreshes_inside_buffer():
+    # D60: once inside the refresh buffer (now >= expires_at - buffer) the token is re-minted.
+    from geniefy_app.providers import LakebaseTokenCache
+    clock = {"t": 1000.0}
+    cache = LakebaseTokenCache(buffer_s=120.0, now=lambda: clock["t"])
+    mint, calls = _counting_mint(expires_at=1000.0 + 3600)
+    assert cache.token(mint) == "tok1"
+    clock["t"] = 1000.0 + 3600 - 60                          # 60s before expiry — inside the 120s buffer
+    assert cache.token(mint) == "tok2"                       # refreshed
+    assert calls["n"] == 2
+
+
+def test_token_cache_force_remints_even_when_valid():
+    # D60: force=True re-mints unconditionally (used after a connect is rejected — early revocation).
+    from geniefy_app.providers import LakebaseTokenCache
+    cache = LakebaseTokenCache(buffer_s=120.0, now=lambda: 1000.0)
+    mint, calls = _counting_mint(expires_at=1000.0 + 3600)
+    assert cache.token(mint) == "tok1"
+    assert cache.token(mint, force=True) == "tok2"           # re-mints despite being valid
+    assert calls["n"] == 2
+
+
+def test_token_cache_uses_default_ttl_when_expiry_unknown():
+    # D60: when the mint reports no expiry, the cache assumes default_ttl from now.
+    from geniefy_app.providers import LakebaseTokenCache
+    clock = {"t": 1000.0}
+    cache = LakebaseTokenCache(buffer_s=120.0, default_ttl_s=2700.0, now=lambda: clock["t"])
+    mint, calls = _counting_mint(expires_at=None)            # expires_at = 1000 + 2700 = 3700
+    assert cache.token(mint) == "tok1"
+    clock["t"] = 3700.0 - 120.0 - 1                          # 3579 — just inside validity (< 3580)
+    assert cache.token(mint) == "tok1"
+    clock["t"] = 3700.0 - 120.0 + 1                          # 3581 — within the buffer → refresh
+    assert cache.token(mint) == "tok2"
+    assert calls["n"] == 2
