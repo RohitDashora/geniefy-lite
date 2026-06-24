@@ -67,3 +67,12 @@ Conventions:
 **Status:** answered (see D39) — config surface = **`app.yaml`** (deploy-time): MCP providers via `GENIEFY_MCP_PROVIDERS`, model via `GENIEFY_MODEL_ENDPOINT`, wired into the gatherer/build at startup (U63). Runtime config UI deferred.
 
 <!-- Append new questions below this line. -->
+
+## Q6 — Lakebase connection: keep per-call connect (D49), or adopt the standard pool + per-connection token mint?
+
+**Asked:** 2026-06-24
+**Blocking:** blocks the U163 code unit (the connection change). Blocks nothing else — the app works today on per-call connect (D49).
+**Context.** The U161 alignment review (gap #2) found our per-call Lakebase connect (**D49**, a human directive: *"fresh connection per call, never cached"*) is correct but slower + off the Databricks standard, which keeps a persistent pool whose credential is **minted per new physical connection** (`flask-postgres-app` `OAuthConnection` / AppKit password callback) — connection reuse *and* always-fresh creds, eliminating both the staleness D49 fixed and the per-call overhead D49 introduced. **LLD-amend-008** (U163) specs two options: **A** — pool + per-connection token mint (psycopg3; the standard-aligned end state; needs a contained driver migration + live verification of the scale-to-zero / token-expiry boundary); **B** — keep per-call connect but **cache the OAuth token** with a TTL + ~2-min buffer (lighter, no driver change). Option A **reverses** the human-directed D49; Option B is compatible with it.
+
+**Need from human:** which to implement — **(A)** pool + per-connection token mint (reverses D49), **(B)** token-cache only (keeps D49), **(A-then-B / both)**, or **(neither** — stay on per-call connect, accept the U161 gap as a conscious deviation)? No code changes until you pick.
+**Status:** open — blocks U163 code.
