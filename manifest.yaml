@@ -1,0 +1,45 @@
+# Databricks App template manifest (U162; closes the U161 alignment gap #1).
+#
+# Every official `databricks/app-templates` ships a manifest.yaml: it declares the app's
+# resource dependencies (so the "Create an App from a Template" flow can prompt for /
+# provision them and wire the `valueFrom` bindings) and the on-behalf-of user scopes.
+# Each `resource_specs[].name` matches an `app.yaml` `env.valueFrom` and the corresponding
+# `databricks.yml` app `resources` binding.
+#
+# Only resources the app actually BINDS are declared below. The other runtime dependencies
+# are configured via app.yaml + deploy.sh rather than app resource bindings, so they are
+# intentionally NOT resource_specs here (heeding the rule "don't declare aspirational specs"):
+#   - Lakebase (Autoscaling Postgres) working store — wired via GENIEFY_PG_HOST + the app
+#     service principal's Postgres role granted at deploy (D57/U77; the app `database`
+#     binding does not resolve Autoscaling *projects* like `projects/geniefy`). The backend
+#     prefers platform-injected PG* env when a compatible binding is present
+#     (src/geniefy_app/api.py `_lakebase_connection`), so a future provisioned/compatible
+#     binding could be promoted to a real resource_spec here.
+#   - FMAPI Claude endpoint — selected via the GENIEFY_MODEL_ENDPOINT literal (in-platform
+#     FMAPI, D4/D28), not a bound serving endpoint.
+#   - Secret scope (GENIEFY_SECRET_SCOPE) — only when MCP context providers are configured
+#     (D5/D39); references only, never raw tokens.
+
+version: 1
+name: "geniefy-lite"
+description: >-
+  Agent, delivered as a Databricks App, that turns any Unity Catalog table into an
+  AI/Genie-ready asset: it profiles the table's data and usage context and drafts reviewable,
+  template-conformant table and column comments (plus steward facts and tags), with a
+  governed, human-approved path to apply them to Unity Catalog.
+
+resource_specs:
+  - name: "sql-warehouse"
+    description: >-
+      SQL warehouse used to profile tables (as the app service principal) and to run the
+      comment-apply DDL on-behalf-of the requesting user.
+    sql_warehouse_spec:
+      permission: "CAN_USE"
+
+# On-behalf-of-user scope (D48/U78): the comment-apply DDL (COMMENT ON / ALTER COLUMN) runs
+# as the requesting user (via the X-Forwarded-Access-Token the platform injects) so writes
+# honor the user's OWN Unity Catalog grants. Everything else runs as the app service
+# principal. Adding this scope is otherwise a manual App-UI step (User authorization →
+# +Add scope → sql); declaring it here formalizes what U78 previously documented only in prose.
+user_api_scopes:
+  - "sql"
