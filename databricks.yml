@@ -63,15 +63,22 @@ targets:
 
   prod:
     mode: production
+    # CUSTOMER path: the FE-VM `default`s above are DEV conveniences — for prod the workspace-specific
+    # must-set vars are placeholders that FAIL FAST if not overridden, so a customer never silently
+    # targets our infra (U171/M1). `pg_host` is resolved live by deploy.sh per deploy; `model_endpoint`
+    # (FMAPI) + `demo_catalog` (samples) are workspace-agnostic, so they keep their defaults.
+    variables:
+      warehouse_id: "REQUIRED-override-with---var-warehouse_id=<your-sql-warehouse-id>"
+      catalog: "REQUIRED-override-with---var-catalog=<your-app-data-catalog>"
     workspace:
       # production mode requires an explicit root_path (single-copy guard). Scope it to the
       # deploying principal's home so it isn't world-writable (the /Workspace/Shared default
       # triggers a "writable by all users" warning). NB: host/auth still come from the
       # profile or DATABRICKS_HOST, not here.
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
-    # Customer supplies the workspace + auth via their CLI profile (-p) or DATABRICKS_HOST:
-    #   ./deploy.sh -t prod --host https://<workspace> -p <profile>
-    # All other env values are bundle variables, overridable per target or with --var.
+    # Customer supplies the workspace + auth via their CLI profile (-p) or DATABRICKS_HOST, and the
+    # workspace-specific vars via --var:
+    #   ./deploy.sh -t prod --host https://<workspace> -p <profile> --var warehouse_id=… --var catalog=…
 
 resources:
   apps:

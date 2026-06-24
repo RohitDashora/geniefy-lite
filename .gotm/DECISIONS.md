@@ -718,3 +718,15 @@ a clean migrated schema) — acceptable, it was throwaway test data and "sustain
 
 **Consequences.** Removes the per-call token-mint round-trip (a real cost) while preserving fresh connections + the staleness fix (D49). Implementing: **U165**. Hermetic tests cover the cache (reuse / refresh-past-buffer / force / default-TTL) + the expiry-carrying credential; the live path (idle past Lakebase scale-to-zero + token expiry) is verified at the next deploy (D27). LEARNINGS L1 to be updated to record the token-cache variant.
 
+## D61 — Customer-handover parameterization model (reconciles D12's "fully parameterized" claim)
+
+**Date:** 2026-06-24 · **Scope:** project (clarifies/reconciles D12; closes the U167 M-findings) · **Status:** locked · **Grounded in:** the U167 customer-handover readiness review + U168/U169/U170/U171
+
+**Context.** D12 claimed the solution is "fully parameterized — no hardcoded workspace, catalog, schema, warehouse, Lakebase instance, or model endpoint." The U167 readiness review found that was **not literally true**: the hands-off Job hardcoded our SP (H1), `app.yaml` pinned our Lakebase host (H2), the frontend lockfile pinned our internal npm proxy (G1), and the bundle var **defaults** were FE-VM values (M1).
+
+**Decision.** Define "parameterized" precisely and make it hold **in fact**: every workspace-specific value is supplied at deploy via a bundle **variable**, a `deploy.sh`-filled **sentinel**, or a resource **binding** — never a committed workspace-specific literal. As built:
+- SP → `${var.service_principal_name}` (U168); app Lakebase host → an `app.yaml` sentinel filled by `deploy.sh` per deploy (U169); frontend deps → the public npm registry (U170).
+- The committed bundle var `default`s are explicitly **dev (FE-VM) conveniences**; the `prod`/customer target overrides the workspace-specific must-set vars (`warehouse_id`, `catalog`) with **fail-fast placeholders**, so a missed override errors rather than silently targeting our infra (U171/M1). `model_endpoint` (FMAPI) + `demo_catalog` (`samples`) are workspace-agnostic and keep their defaults; `pg_host` is resolved live by `deploy.sh`.
+
+**Consequences.** D12's intent now holds in fact; the README documents the customer `--var`/`--host`/`--sp` path. The README itself never made the false claim (it's honest) — only D12 did, hence this reconciliation. Remaining FE-VM identifiers live ONLY in clearly-labeled dev defaults, test fixtures, and internal `docs/verify/*` provenance (the U167 LOWs — non-blocking, tracked in U172). A customer clone → `deploy.sh -t prod` (+ their vars) → run works without editing source.
+

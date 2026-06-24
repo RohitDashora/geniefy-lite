@@ -63,11 +63,15 @@ git clone https://github.com/RohitDashora/geniefy-lite.git && cd geniefy-lite
 # 1. App + migrations (dev FE-VM defaults target fevm-rd-classic; see databricks.yml)
 ./deploy.sh -t dev -p fe-vm-classic
 
-# 1b. Customer workspace
-./deploy.sh -t prod --host https://<your-workspace>.cloud.databricks.com -p <profile>
+# 1b. Customer workspace — pass your workspace-specific values (prod requires them):
+./deploy.sh -t prod --host https://<your-workspace>.cloud.databricks.com -p <profile> \
+  --var warehouse_id=<your-sql-warehouse-id> --var catalog=<your-app-data-catalog>
 
 # 2. The hands-off schema-run Job (separate bundle, grant-safe)
 ./deploy_jobs.sh -t dev -p fe-vm-classic
+# 2b. Customer workspace — point at your workspace + your app service principal:
+./deploy_jobs.sh -t prod -p <profile> --host https://<your-workspace>.cloud.databricks.com \
+  --sp <your-app-sp-application-id>
 ```
 
 `deploy.sh` is idempotent: preflight → build the frontend → ensure Lakebase → `bundle deploy` → apply
