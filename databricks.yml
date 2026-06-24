@@ -10,6 +10,12 @@ bundle:
 # workspace on `bundle deploy` (D25 / U8 §9): GOTM orchestration + the dev
 # immutability hook are contributor tools, not the deployed product.
 sync:
+  # The App's source_code_path is ./app, so the App CONTAINER only ever deploys app/. Keep that
+  # artifact RUNTIME-ONLY and the bundle upload lean (U176, "the app should get only the code to run"):
+  # the App needs app/ MINUS app/frontend (it serves the BUILT app/static, not the React source) + the
+  # staged app/geniefy_*; the geniefy_setup job needs migrations/ (run_migrations.py is stdlib-only —
+  # it does NOT import src/). Everything else is build/dev-only and is excluded below.
+  #
   # Force-include the deploy-staged core (deploy.sh copies geniefy_core/geniefy_app into app/;
   # they're .gitignored build artifacts, so sync would otherwise drop them and the App would
   # crash with ModuleNotFoundError). include re-adds gitignored paths to the upload (U77).
@@ -18,8 +24,20 @@ sync:
     - app/geniefy_app/**
     - app/static/**          # the built SPA (vite build) — gitignored, but the App serves it at / (U77)
   exclude:
-    - .gotm/
-    - .claude/
+    - .gotm/                 # GOTM build provenance (D25)
+    - .claude/               # dev-only immutability hook (D25)
+    - app/frontend/          # React SOURCE — built LOCALLY to app/static before sync; never run by the App
+    - src/                   # the App imports the STAGED app/geniefy_*; the migrate job is stdlib-only
+    - tests/                 # hermetic test suite — never deployed
+    - docs/                  # design/verify docs + provenance
+    - scripts/               # local dev tooling (e.g. the UI devloop)
+    - jobs/                  # schema_run_entry.py belongs to the jobs-bundle, not the app bundle
+    - jobs-bundle/           # a SEPARATE bundle, deployed independently by deploy_jobs.sh
+    - "*.md"                 # README / CLAUDE — docs, not runtime
+    - .env.example
+    - requirements-dev.txt
+    - "*.bak"                # deploy.sh's transient sed backup (app.yaml.bak) — never ship it (U176)
+    - .vscode/               # stray editor dir — not runtime
 
 variables:
   host:
