@@ -15,14 +15,14 @@ bundle:
 # same identity the app uses, and the SP's oauth-m2m auth supports w.config.oauth_token() on the
 # cluster (the run_as=deployer case used a runtime cred without it → the U113 AttributeError).
 run_as:
-  service_principal_name: bcc7089c-deac-4f42-b125-4e5681c7d8c1
+  service_principal_name: ${var.service_principal_name}
 
 # Bundle-level permissions apply to the resources AND the deployed workspace files (U123): the SP
 # (run_as) must be able to READ the staged entrypoint, which dev-mode deploys under the deployer's
 # home. Granting CAN_MANAGE here gives the SP that file access.
 permissions:
   - level: CAN_MANAGE
-    service_principal_name: bcc7089c-deac-4f42-b125-4e5681c7d8c1
+    service_principal_name: ${var.service_principal_name}
 
 sync:
   # The staged core is .gitignored build artifact (like app/) — force-include so it uploads.
@@ -32,6 +32,12 @@ sync:
     - schema_run_entry.py
 
 variables:
+  service_principal_name:
+    description: >-
+      The app service principal the Job runs as + grants run access to (D48/U123). DEV default is
+      the FE-VM app SP; a CUSTOMER must override with their own app SP's application id —
+      `./deploy_jobs.sh -t prod -p <profile> --sp <their-app-sp-application-id>` (U168).
+    default: bcc7089c-deac-4f42-b125-4e5681c7d8c1
   warehouse_id:
     description: SQL warehouse for profiling (SP reads)
     default: 0336d1a2b47936b4
@@ -68,7 +74,7 @@ resources:
       # (run_as defaults to the deployer — has access; run_as=<SP> is the prod refinement.)
       permissions:
         - level: CAN_MANAGE_RUN
-          service_principal_name: bcc7089c-deac-4f42-b125-4e5681c7d8c1
+          service_principal_name: ${var.service_principal_name}
       tasks:
         - task_key: schema_run
           spark_python_task:
