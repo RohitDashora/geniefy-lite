@@ -40,5 +40,5 @@ cp "$ROOT/jobs/schema_run_entry.py" "$JB/"
 find "$JB/geniefy_core" "$JB/geniefy_app" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
 
 echo "[jobs] bundle deploy (geniefy-jobs, target ${TARGET}) — independent of the app bundle (grant-safe)"
-( cd "$JB" && "${DBX[@]}" bundle deploy -t "$TARGET" "${DEPLOY_VARS[@]}" )
+( cd "$JB" && "${DBX[@]}" bundle deploy -t "$TARGET" "${DEPLOY_VARS[@]+"${DEPLOY_VARS[@]}"}" )
 echo "[jobs] done — geniefy_schema_run deployed. The app trigger (POST /api/schema-runs) runs it."
