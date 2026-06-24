@@ -57,11 +57,12 @@ done
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 PROJ="projects/${LAKEBASE_INSTANCE}"
-# Lakebase branch (D57/U135): default to the stable `production` branch for EVERY target. The dev
-# branch's Autoscaling endpoint host churns (ep-curly-sunset→ep-broad-bread) and breaks the
-# app.yaml-pinned GENIEFY_PG_HOST literal, so the dev deployment now uses production too — for
-# sustained persistence (app.yaml points at the production endpoint host). Override with
-# GENIEFY_LAKEBASE_BRANCH to target an isolated branch (e.g. GENIEFY_LAKEBASE_BRANCH=dev ./deploy.sh -t dev).
+# Lakebase branch (D57/U135): default to the stable `production` branch for EVERY target — the dev
+# branch's Autoscaling endpoint host churns (ep-curly-sunset→ep-broad-bread) and a churned/deleted
+# endpoint loses persistence, so the dev deployment uses production too for sustained data. (The host
+# itself is no longer a pinned literal — step 4 resolves the live endpoint host and fills app.yaml's
+# GENIEFY_PG_HOST sentinel per deploy, U169/H2 — so this default is about which branch's DATA we keep,
+# not about a hardcoded host.) Override with GENIEFY_LAKEBASE_BRANCH to target an isolated branch.
 DB_BRANCH="${GENIEFY_LAKEBASE_BRANCH:-production}"
 DB_ENDPOINT="primary"
 APP_NAME="geniefy-${TARGET}"
@@ -144,6 +145,18 @@ done
 PG_HOST="$("${DBX[@]}" postgres list-endpoints "${PROJ}/branches/${DB_BRANCH}" -o json | jq -r '.[0].status.hosts.host')"
 [[ -n "$PG_HOST" && "$PG_HOST" != "null" ]] || die "could not resolve the Lakebase endpoint host"
 ok "Lakebase host ${PG_HOST}"
+
+# app.yaml can't take DAB ${var} substitution (D57/L3), so its GENIEFY_PG_HOST is a committed SENTINEL
+# (__GENIEFY_PG_HOST__) — no workspace-specific host is hardcoded in the repo (U169/H2). Fill it with the
+# resolved endpoint host for THIS deploy, then restore the sentinel on exit (success OR failure) so the
+# working tree stays clean. (A customer who instead wires a Lakebase resource binding gets PGHOST injected,
+# which the backend prefers — making this moot.)
+APP_YAML="app/app.yaml"
+restore_app_yaml() { [[ -f "${APP_YAML}.bak" ]] && mv -f "${APP_YAML}.bak" "${APP_YAML}"; }
+trap restore_app_yaml EXIT
+sed -i.bak "s|value: __GENIEFY_PG_HOST__.*|value: ${PG_HOST}|" "$APP_YAML"
+grep -q "value: ${PG_HOST}" "$APP_YAML" || die "failed to inject GENIEFY_PG_HOST into ${APP_YAML} (sentinel __GENIEFY_PG_HOST__ missing?)"
+log "filled ${APP_YAML} GENIEFY_PG_HOST with the resolved host for this deploy (sentinel restored on exit)"
 
 # ---- 4. deploy ----------------------------------------------------------------------------
 step "4/7 Deploy app -t ${TARGET}$([[ "$CODE_ONLY" -eq 1 ]] && echo ' (code-only)')"
