@@ -57,9 +57,10 @@ export function useSessions(params: { status?: string; table?: string; limit?: n
   })
 }
 
-/** Reusable comment library (E6/D52) — most-used first; sunset hidden unless include_sunset. */
+/** Reusable comment library (E6/D52) — most-used first; sunset hidden unless include_sunset.
+ *  `q` is a case-insensitive substring search over name/comment/tags (D62/U178). */
 export function useLibrary(
-  params: { scope?: string; include_sunset?: boolean; limit?: number; offset?: number } = {},
+  params: { scope?: string; include_sunset?: boolean; q?: string; limit?: number; offset?: number } = {},
 ) {
   const { include_sunset, ...rest } = params
   const query = { ...rest, ...(include_sunset ? { include_sunset: 'true' } : {}) }

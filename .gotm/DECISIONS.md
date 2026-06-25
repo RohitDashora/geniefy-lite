@@ -730,3 +730,9 @@ a clean migrated schema) — acceptable, it was throwaway test data and "sustain
 
 **Consequences.** D12's intent now holds in fact; the README documents the customer `--var`/`--host`/`--sp` path. The README itself never made the false claim (it's honest) — only D12 did, hence this reconciliation. Remaining FE-VM identifiers live ONLY in clearly-labeled dev defaults, test fixtures, and internal `docs/verify/*` provenance (the U167 LOWs — non-blocking, tracked in U172). A customer clone → `deploy.sh -t prod` (+ their vars) → run works without editing source.
 
+## D62 — Library search: ILIKE substring (match_key + comment + tags), not full-text
+
+**Date:** 2026-06-25 · **Scope:** project (extends D46/D52 — the comment library) · **Status:** locked · **Grounded in:** human "can we make library searchable?"
+
+**Decision.** Add a `q` filter to `list_library` that case-insensitively substring-matches `q` across **`match_key`**, **`canonical_comment`**, and **`tags`** (the jsonb cast to text), preserving the existing `usage_count DESC, updated_at DESC` ordering (most-used matches first); `sunset` entries stay hidden unless `include_sunset`. **Not** Postgres full-text (`tsvector`/relevance ranking): the library is low-volume (one canonical entry per `(scope, match_key)`, D52) and substring match over name/comment/tags is sufficient + simpler for a shippable demo (D11). FTS + ranking is a deferred enhancement if volume ever warrants it. **Implementing:** U178 (backend: store + API) · U179 (frontend: search box).
+

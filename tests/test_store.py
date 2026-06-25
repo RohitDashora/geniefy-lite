@@ -331,6 +331,29 @@ def test_list_library_maps_rows_and_parses_jsonb_tags():
     assert out[0]["status"] == "applied"  # lifecycle status surfaced (U103/§A6)
 
 
+def test_list_library_q_search_binds_ilike_over_name_comment_tags():
+    # D62/U178: q is a case-insensitive substring search, passed as a BOUND ILIKE param across
+    # match_key + canonical_comment + tags::text (never string-interpolated).
+    conn = FakeConn()
+    conn.fetchall_queue = [[]]
+    SessionStore(conn).list_library(scope="column", q="Order")
+    sql, params = conn.find("comment_library")[0]
+    assert "ILIKE" in sql and "tags::text ILIKE" in sql   # all three columns searched
+    assert "%Order%" in params                            # the bound like pattern (no interpolation)
+    assert "Order" in params                              # the NULL-guard q param (so blank → match-all)
+
+
+def test_list_library_blank_q_is_match_all():
+    # a blank/whitespace q normalizes to None → the ILIKE clause short-circuits (matches everything),
+    # and NO like pattern is built (so we never accidentally filter on '%%' / '%   %').
+    conn = FakeConn()
+    conn.fetchall_queue = [[]]
+    SessionStore(conn).list_library(q="   ")
+    _, params = conn.find("comment_library")[0]
+    assert None in params                                 # q normalized blank → None (NULL guard)
+    assert not any(isinstance(p, str) and p.startswith("%") for p in params)  # no like pattern
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Library lifecycle + reuse (U103 / LLD-amend-006 §A / D52)
 # ─────────────────────────────────────────────────────────────────────────────

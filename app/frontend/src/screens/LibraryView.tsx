@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLibrary, useReviveLibrary, useSunsetLibrary } from '../api/hooks'
 import { PillRow } from '../components/Pill'
 import { cn } from '../lib/cn'
@@ -15,7 +15,15 @@ const STATUS_BADGE: Record<LibraryStatus, string> = {
  * entry (soft, revivable). Sunset entries hidden by default. */
 export function LibraryView() {
   const [showSunset, setShowSunset] = useState(false)
-  const { data, isLoading, isError } = useLibrary({ limit: 100, include_sunset: showSunset })
+  const [qInput, setQInput] = useState('')
+  const [q, setQ] = useState('')
+  // Debounce the search box so we don't fetch on every keystroke (D62/U179); the trimmed term is
+  // sent as ?q= (blank → omitted by qs()), and the backend ILIKEs it over name/comment/tags.
+  useEffect(() => {
+    const t = setTimeout(() => setQ(qInput.trim()), 300)
+    return () => clearTimeout(t)
+  }, [qInput])
+  const { data, isLoading, isError } = useLibrary({ limit: 100, include_sunset: showSunset, q })
   const sunset = useSunsetLibrary()
   const revive = useReviveLibrary()
   const entries = data?.entries ?? []
@@ -34,10 +42,22 @@ export function LibraryView() {
           Show sunset
         </label>
       </div>
+      <input
+        type="search"
+        value={qInput}
+        onChange={(e) => setQInput(e.target.value)}
+        placeholder="Search comments, column/table names, tags…"
+        aria-label="Search the comment library"
+        className="mt-3 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm focus:border-confidence-high focus:outline-none focus:ring-1 focus:ring-confidence-high"
+      />
       {isLoading && <p className="mt-3 text-sm text-slate-500">Loading…</p>}
       {isError && <p className="mt-3 text-sm text-red-600">Couldn't load the library.</p>}
       {!isLoading && !isError && entries.length === 0 && (
-        <p className="mt-3 text-sm text-slate-500">Empty — approved &amp; applied comments are added here for reuse.</p>
+        <p className="mt-3 text-sm text-slate-500">
+          {q
+            ? `No library entries match "${q}".`
+            : 'Empty — approved & applied comments are added here for reuse.'}
+        </p>
       )}
       <ul className="mt-2 space-y-2">
         {entries.map((e) => {

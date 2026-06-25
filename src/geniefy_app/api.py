@@ -56,7 +56,7 @@ class Store(Protocol):
     def list_sessions(self, *, status: str | None, table: str | None,
                       limit: int, offset: int) -> list[dict[str, Any]]: ...  # history (E6)
     def list_library(self, *, scope: str | None, include_sunset: bool,
-                     limit: int, offset: int) -> list[dict[str, Any]]: ...  # library (E6/D52)
+                     q: str | None, limit: int, offset: int) -> list[dict[str, Any]]: ...  # library (E6/D52, search D62)
     # Library lifecycle methods (D52 §A) are duck-typed on the concrete SessionStore:
     # upsert_library_entry · sunset_library_entry · revive_library_entry · list_library_for_reuse.
 
@@ -307,9 +307,9 @@ class SessionService:
         return self.store.list_sessions(status=status, table=table, limit=limit, offset=offset)
 
     def list_library(self, *, scope: str | None = None, include_sunset: bool = False,
-                     limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+                     q: str | None = None, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
         return self.store.list_library(scope=scope, include_sunset=include_sunset,
-                                       limit=limit, offset=offset)
+                                       q=q, limit=limit, offset=offset)
 
     # -- hands-off / schema runs (D51 / LLD-amend-005 §5) -------------------
     def start_schema_run(self, catalog: str, schema: str, *, created_by: str,
@@ -510,10 +510,11 @@ def create_app(service: SessionService, *, static_dir: str | None = None):
 
     @app.get("/api/library")
     def list_library(scope: str | None = None, include_sunset: bool = False,
-                     limit: int = 100, offset: int = 0):
-        # reusable comment library (E6/D52) — most-used first; sunset hidden unless requested
+                     q: str | None = None, limit: int = 100, offset: int = 0):
+        # reusable comment library (E6/D52) — most-used first; sunset hidden unless requested;
+        # `q` is a case-insensitive substring search over name/comment/tags (D62).
         return {"entries": service.list_library(scope=scope, include_sunset=include_sunset,
-                                                limit=limit, offset=offset)}
+                                                q=q, limit=limit, offset=offset)}
 
     @app.post("/api/library/{entry_id}/sunset")
     def sunset_library(entry_id: str, identity: RequestIdentity = Depends(_identity)):

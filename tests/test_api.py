@@ -88,9 +88,9 @@ class FakeStore:
     def list_schema_runs(self, *, limit=50, offset=0):
         return list(self.schema_runs.values())
 
-    def list_library(self, *, scope=None, include_sunset=False, limit=100, offset=0):
+    def list_library(self, *, scope=None, include_sunset=False, q=None, limit=100, offset=0):
         self.list_library_args = {"scope": scope, "include_sunset": include_sunset,
-                                  "limit": limit, "offset": offset}
+                                  "q": q, "limit": limit, "offset": offset}
         return [{"id": "lib-1", "scope": "column", "match_key": "o_orderkey",
                  "canonical_comment": "The order key.", "tags": [], "usage_count": 5,
                  "source_table_ref": "samples.tpch.orders", "approved_by": "u",
@@ -347,6 +347,15 @@ def test_list_library_include_sunset_passthrough():
     assert store.list_library_args["include_sunset"] is True
     c.get("/api/library")
     assert store.list_library_args["include_sunset"] is False
+
+
+def test_list_library_q_search_passthrough():
+    # D62/U178: the ?q= search term is forwarded to the service/store; absent → None (match-all).
+    c, store, _ = _client()
+    c.get("/api/library?q=order")
+    assert store.list_library_args["q"] == "order"
+    c.get("/api/library")
+    assert store.list_library_args["q"] is None
 
 
 def test_review_approve_empty_comment_skips_library():

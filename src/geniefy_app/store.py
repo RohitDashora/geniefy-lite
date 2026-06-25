@@ -382,13 +382,17 @@ class SessionStore:
                  "tags": _parse_tags(r[2]), "usage_count": r[3]} for r in rows]
 
     def list_library(self, *, scope: str | None = None, include_sunset: bool = False,
-                     limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+                     q: str | None = None, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
         """Paginated comment-library entries (most-used first) for the Library view (E6/§A6),
         now carrying ``status``. ``sunset`` entries are **hidden by default** (Q6); pass
-        ``include_sunset=True`` to reveal them."""
+        ``include_sunset=True`` to reveal them. ``q`` is a case-insensitive substring search
+        (D62) across ``match_key`` + ``canonical_comment`` + ``tags`` (the jsonb as text); a
+        blank/None ``q`` matches everything. Bound params only — never string-interpolated."""
         s = self._schema
         limit = max(1, min(int(limit), 500))
         offset = max(0, int(offset))
+        q = (q or "").strip() or None
+        like = f"%{q}%" if q else None
         with self._connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -398,10 +402,14 @@ class SessionStore:
                     FROM {s}.comment_library
                     WHERE (%s::text IS NULL OR scope = %s)
                       AND (%s::bool IS TRUE OR status <> 'sunset')
+                      AND (%s::text IS NULL
+                           OR match_key ILIKE %s
+                           OR canonical_comment ILIKE %s
+                           OR tags::text ILIKE %s)
                     ORDER BY usage_count DESC, updated_at DESC
                     LIMIT %s OFFSET %s
                     """,
-                    (scope, scope, bool(include_sunset), limit, offset))
+                    (scope, scope, bool(include_sunset), q, like, like, like, limit, offset))
                 rows = cur.fetchall() or []
         return [{"id": str(r[0]), "scope": r[1], "match_key": r[2],
                  "canonical_comment": r[3], "tags": _parse_tags(r[4]), "usage_count": r[5],
